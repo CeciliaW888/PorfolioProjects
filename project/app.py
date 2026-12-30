@@ -1,10 +1,10 @@
 import os
 
 from cs50 import SQL
-from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from flask_session import Session
 from flask_bootstrap import Bootstrap
-from flask_wtf import FlaskForm
+from flask_wtf import CSRFProtect, FlaskForm
 from wtforms import StringField, PasswordField, BooleanField, SubmitField
 from wtforms.validators import DataRequired, Email, Length, URL
 from flask_ckeditor import CKEditor, CKEditorField
@@ -22,14 +22,12 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ["FLASK_SECRET_KEY"]
 Bootstrap(app)
 ckeditor = CKEditor(app)
-
-# Make sure Flask secret key is set
-# app.secret_key = os.environ.get("FLASK_SECRET_KEY")
-
+CSRFProtect(app)
 
 # Configure session to use filesystem (instead of signed cookies)
 app.config["SESSION_PERMANENT"] = False
 app.config["SESSION_TYPE"] = "filesystem"
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 Session(app)
 
 # Configure CS50 Library to use SQLite database
@@ -70,6 +68,17 @@ class PostForm(FlaskForm):
     submit = SubmitField(label="Submit Post")
 
 
+def get_own_post(post_id):
+    """Return the post if the logged in user wrote it. Otherwise stop with an error."""
+    posts = db.execute("SELECT * FROM blogs WHERE id = ?", post_id)
+    if not posts:
+        abort(404)
+    username = db.execute("SELECT username FROM users WHERE id = ?", session["user_id"])[0]["username"]
+    if posts[0]["user_name"] != username:
+        abort(403)
+    return posts[0]
+
+
 @app.route("/about")
 @login_required
 def about():
@@ -88,7 +97,7 @@ def contact():
 @app.route("/edit-post/<int:post_id>", methods=["GET", "POST"])
 @login_required
 def edit_post(post_id):
-    post = db.execute("SELECT * FROM blogs WHERE id = ?", post_id)[0]
+    post = get_own_post(post_id)
     edit_form = PostForm(
         title=post["title"],
         subtitle=post["subtitle"],
@@ -109,8 +118,10 @@ def edit_post(post_id):
     return render_template("make-post.html", form=edit_form, is_edit=True)
 
 
-@app.route("/delete/<int:post_id>")
+@app.route("/delete/<int:post_id>", methods=["POST"])
+@login_required
 def delete_post(post_id):
+    get_own_post(post_id)
     db.execute("DELETE FROM blogs WHERE id = ?", post_id)
     return redirect("/")
 
@@ -127,11 +138,8 @@ def index():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     """Log user in"""
-    # Forget any user_id
-    session.clear()
-
     # Instantiate form
-    form = LoginForm(meta={'csrf': False})
+    form = LoginForm()
 
     # Validate the form
     if form.validate_on_submit():
@@ -145,7 +153,8 @@ def login():
         if len(rows) != 1 or not check_password_hash(rows[0]["hash"], password):
             return apology("invalid username and/or password", 403)
 
-        # Remember which user has logged in
+        # Forget the previous user, then remember who has logged in
+        session.clear()
         session["user_id"] = rows[0]["id"]
 
         # Redirect user to home page

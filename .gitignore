@@ -1,0 +1,5 @@
+# Local data and secrets: never commit these
+*.db
+flask_session/
+.env
+__pycache__/
